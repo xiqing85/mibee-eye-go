@@ -13,6 +13,14 @@ Notable changes to MiBee Eye (Go implementation) are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- **Dependency refresh (eye-go#1)**: `gb28181-go` v0.16.0 → v0.16.2,
+  OpenTelemetry v1.48.0, gRPC v1.85.0, `x/net` v0.63.0,
+  `gorilla/websocket` v1.5.4-0.20240701034025, and
+  `toolchain go1.26.11`. `govulncheck ./...` now reports no reachable
+  vulnerabilities; `make vulncheck` runs the same scan locally.
+
 ### Added
 
 - **GB28181 transport parity package** (gb28181-go v0.12.0, onvif-go v2.5.0):
