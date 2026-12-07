@@ -7,13 +7,18 @@ BINARY := build/mibee-eye
 REMOTE_HOST ?= pi@192.168.1.100
 REMOTE_DIR ?= ~/mibee-eye
 
-.PHONY: build test deploy clean service-restart service-stop service-logs service-status mediamtx-disable
+.PHONY: build test vulncheck deploy clean service-restart service-stop service-logs service-status mediamtx-disable
 
 build:
 	GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o $(BINARY) ./cmd/server
 
 test:
 	go test ./...
+
+# Reachable-vulnerability scan (eye-go#1). CI wiring waits for a
+# workflow-scope token; run this locally or in a future CI job.
+vulncheck:
+	govulncheck ./...
 
 deploy: build
 	scp $(BINARY) configs/config.yaml $(REMOTE_HOST):$(REMOTE_DIR)/
