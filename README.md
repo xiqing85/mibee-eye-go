@@ -62,8 +62,8 @@ recording with GB28181 playback · imaging controls · snapshot.
 - **HLS Live Streaming** - Pure Go MPEG-TS segmenter for browser playback (no ffmpeg)
 - **i18n Support** - English/Chinese web UI
 - **Snapshot Support** - JPEG snapshots via HTTP endpoint
-- **Metrics** - Runtime metrics summary over the web API
-- **Low Memory Footprint** - ~15–25 MB in lean configs; ~74 MB measured on RPi 3B with the AI build (main process — the rpicam-vid/ffmpeg capture subprocesses are extra)
+- **Metrics** - Runtime metrics summary over the web API, plus Prometheus text at `/metrics` (per-subscriber AUHub drop/buffer series included)
+- **Low Memory Footprint** - ~15–25 MB in lean configs; ~75–80 MB measured on RPi 3B with the AI build (main process — the rpicam-vid/ffmpeg capture subprocesses are extra)
 - **Cross-Platform Build** - Compile from x86 workstation to aarch64 RPi
 
 ```bash
