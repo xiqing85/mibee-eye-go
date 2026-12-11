@@ -43,6 +43,26 @@ type Collector struct {
 	procOpenFDs     uint64
 	netRxBytes      uint64
 	netTxBytes      uint64
+	// subscriberSource, when set, is pulled on every scrape for the
+	// per-subscriber AUHub series (no polling goroutine needed).
+	subscriberSource func() []SubscriberStat
+}
+
+// SubscriberStat is one AUHub subscriber's state, aggregated by role name
+// for the Prometheus series. Defined here (not imported from h264) so the
+// metrics package stays decoupled from the media pipeline.
+type SubscriberStat struct {
+	Name     string
+	Dropped  uint64
+	Buffered int
+}
+
+// SetSubscriberSource installs the per-subscriber stats provider (the AUHub).
+// Scrapes call it; pass nil to disable the series.
+func (c *Collector) SetSubscriberSource(fn func() []SubscriberStat) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.subscriberSource = fn
 }
 
 // NewCollector creates a new metrics collector with initialized maps.
@@ -165,6 +185,13 @@ func (c *Collector) PSBytesOut(n int64) {
 // ServeHTTP implements http.Handler and writes all metrics in Prometheus text
 // exposition format (Content-Type: text/plain; version=0.0.4).
 func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Pull the subscriber source before taking the lock: it may lock the
+	// hub, and nothing under c.mu calls back into this collector.
+	var subscriberStats []SubscriberStat
+	if c.subscriberSource != nil {
+		subscriberStats = c.subscriberSource()
+	}
+
 	c.mu.Lock()
 	// Snapshot all values under the lock
 	framesCaptured := c.framesCaptured
@@ -229,6 +256,38 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "# TYPE mibee_eye_onvif_requests_total counter\n")
 	for _, action := range actions {
 		fmt.Fprintf(w, "mibee_eye_onvif_requests_total{action=%q} %d\n", action, actionCounts[action])
+	}
+
+	// Per-subscriber AUHub series, aggregated by role name (several MSE
+	// viewers share "mse:main"). Emitted only for active subscribers.
+	if len(subscriberStats) > 0 {
+		type subAgg struct {
+			dropped  uint64
+			buffered int
+		}
+		agg := make(map[string]subAgg, len(subscriberStats))
+		for _, s := range subscriberStats {
+			a := agg[s.Name]
+			a.dropped += s.Dropped
+			a.buffered += s.Buffered
+			agg[s.Name] = a
+		}
+		names := make([]string, 0, len(agg))
+		for name := range agg {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		fmt.Fprint(w, "# HELP mibee_eye_subscriber_dropped_total AUs dropped per AUHub subscriber role\n")
+		fmt.Fprint(w, "# TYPE mibee_eye_subscriber_dropped_total counter\n")
+		for _, name := range names {
+			fmt.Fprintf(w, "mibee_eye_subscriber_dropped_total{subscriber=%q} %d\n", name, agg[name].dropped)
+		}
+		fmt.Fprint(w, "# HELP mibee_eye_subscriber_buffer_used AUs buffered per AUHub subscriber role\n")
+		fmt.Fprint(w, "# TYPE mibee_eye_subscriber_buffer_used gauge\n")
+		for _, name := range names {
+			fmt.Fprintf(w, "mibee_eye_subscriber_buffer_used{subscriber=%q} %d\n", name, agg[name].buffered)
+		}
 	}
 
 	// Write AI inferences counter

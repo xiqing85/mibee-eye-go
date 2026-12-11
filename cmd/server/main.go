@@ -50,7 +50,7 @@ import (
 type auHubFrameSource struct{ hub *h264.AUHub }
 
 func (a auHubFrameSource) Subscribe(ctx context.Context) *gbdev.FrameSubscription {
-	sub := a.hub.Subscribe(ctx)
+	sub := a.hub.SubscribeNamed(ctx, "gb28181")
 	out := make(chan gbdev.AccessUnit, cap(sub.Channel))
 	go func() {
 		defer close(out)
@@ -614,6 +614,26 @@ func main() {
 		}()
 	}
 
+	// Per-subscriber AUHub metrics (issue #5): role name -> dropped/buffer.
+	// Both hubs feed the same series; the substream hub is optional.
+	metricsCollector.SetSubscriberSource(func() []metrics.SubscriberStat {
+		hubs := []*h264.AUHub{auHub}
+		if subAUHub != nil {
+			hubs = append(hubs, subAUHub)
+		}
+		var out []metrics.SubscriberStat
+		for _, hub := range hubs {
+			for _, s := range hub.SubscriberStats() {
+				out = append(out, metrics.SubscriberStat{
+					Name:     s.Name,
+					Dropped:  s.Dropped,
+					Buffered: s.Buffered,
+				})
+			}
+		}
+		return out
+	})
+
 	// --- Step 2.5: AI detection (SPEC v1 §4.6; fail-open) ---
 	// In-process frame paths feed inference through the direct YUV tap
 	// (no ffmpeg decode); everything else decodes AUHub keyframes in an
@@ -664,7 +684,7 @@ func main() {
 	var rtspServer *rtsp.Server
 	if externalRTSPURL != "" {
 	} else {
-		rtspSub := auHub.Subscribe(ctx)
+		rtspSub := auHub.SubscribeNamed(ctx, "rtsp")
 		rtspServer = rtsp.New(rtsp.Config{
 			Port:           cfg.RTSP.Port,
 			Username:       cfg.RTSP.Username,
@@ -685,7 +705,7 @@ func main() {
 		if subAUHub != nil {
 			// The /sub mount consumes the substream hub (SPEC appendix
 			// A #20); no media flows through it until a client plays it.
-			rtspServer.SetSubFrameSource(subAUHub.Subscribe(ctx).Channel)
+			rtspServer.SetSubFrameSource(subAUHub.SubscribeNamed(ctx, "rtsp-sub").Channel)
 		}
 	}
 

@@ -175,7 +175,7 @@ func (sb *SnapshotBuffer) SubscribeToHub(ctx context.Context, hub *h264.AUHub) {
 	if !sb.enabled {
 		return
 	}
-	sub := hub.Subscribe(ctx)
+	sub := hub.SubscribeNamed(ctx, "onvif-snapshot")
 	slog.Debug("snapshot: subscribed to AUHub")
 	for {
 		select {

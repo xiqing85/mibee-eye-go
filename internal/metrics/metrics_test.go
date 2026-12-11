@@ -61,3 +61,28 @@ var _ interface {
 	InviteFail()
 	PSBytesOut(n int64)
 } = (*Collector)(nil)
+
+func TestSubscriberSeries(t *testing.T) {
+	c := NewCollector()
+	c.SetSubscriberSource(func() []SubscriberStat {
+		return []SubscriberStat{
+			{Name: "mse:main", Dropped: 7, Buffered: 3},
+			{Name: "mse:main", Dropped: 2, Buffered: 1}, // same role aggregates
+			{Name: "rtsp", Dropped: 0, Buffered: 0},
+		}
+	})
+
+	rec := httptest.NewRecorder()
+	c.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	out := rec.Body.String()
+
+	for _, want := range []string{
+		`mibee_eye_subscriber_dropped_total{subscriber="mse:main"} 9`,
+		`mibee_eye_subscriber_buffer_used{subscriber="mse:main"} 4`,
+		`mibee_eye_subscriber_dropped_total{subscriber="rtsp"} 0`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in output:\n%s", want, out)
+		}
+	}
+}
