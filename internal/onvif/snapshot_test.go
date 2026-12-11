@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/xiqing85/mibee-eye-go/internal/h264"
@@ -151,5 +152,84 @@ func TestTranscodeArgsUsePipeSafeMuxer(t *testing.T) {
 	}
 	if !strings.Contains(joined, "-frames:v 1") {
 		t.Fatalf("transcode args must cap output at one frame, got %q", joined)
+	}
+}
+
+// fakeFFmpeg writes a shell script that records each invocation and emits a
+// minimal JPEG. Used to count transcodes without depending on real ffmpeg.
+func fakeFFmpeg(t *testing.T, counter string) string {
+	t.Helper()
+	path := t.TempDir() + "/ffmpeg"
+	script := "#!/bin/sh\n" +
+		"echo run >> " + counter + "\n" +
+		"sleep 0.3\n" +
+		"cat > /dev/null\n" +
+		"printf '\\377\\330\\377\\340' \n" +
+		"head -c 200 /dev/zero\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake ffmpeg: %v", err)
+	}
+	return path
+}
+
+// Concurrent snapshot requests must share one transcode, not spawn one
+// ffmpeg each: a burst of cold ffmpeg processes starved a loaded Pi 3B
+// until every one hit its 10s deadline (field log 2026-12-11).
+func TestSnapshotConcurrentRequestsShareOneTranscode(t *testing.T) {
+	counter := t.TempDir() + "/runs"
+	sb := NewSnapshotBuffer(true, "no-such-still-bin", fakeFFmpeg(t, counter))
+	sb.Update(loadSnapshotFixture(t))
+
+	var wg sync.WaitGroup
+	results := make([][]byte, 4)
+	errs := make([]error, 4)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], _, errs[i] = sb.Snapshot()
+		}(i)
+	}
+	wg.Wait()
+
+	runs, _ := os.ReadFile(counter)
+	if got := strings.Count(string(runs), "run"); got != 1 {
+		t.Fatalf("transcodes = %d, want 1 (concurrent requests must share)", got)
+	}
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("snapshot %d: %v", i, err)
+		}
+		if len(results[i]) < 100 || results[i][0] != 0xFF || results[i][1] != 0xD8 {
+			t.Fatalf("snapshot %d is not a JPEG", i)
+		}
+	}
+}
+
+// A new IDR must invalidate the shared result: the cache is keyed by the AU
+// bytes, not by time.
+func TestSnapshotNewIDRRetranscodes(t *testing.T) {
+	counter := t.TempDir() + "/runs"
+	sb := NewSnapshotBuffer(true, "no-such-still-bin", fakeFFmpeg(t, counter))
+	au := loadSnapshotFixture(t)
+	sb.Update(au)
+	if _, _, err := sb.Snapshot(); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	// Same AU: cached.
+	if _, _, err := sb.Snapshot(); err != nil {
+		t.Fatalf("second snapshot: %v", err)
+	}
+	// Different AU bytes: transcode again.
+	changed := au
+	changed.NALUs = append([]h264.NALU(nil), au.NALUs...)
+	changed.NALUs[len(changed.NALUs)-1].Data = append(append([]byte(nil), changed.NALUs[len(changed.NALUs)-1].Data...), 0x00)
+	sb.Update(changed)
+	if _, _, err := sb.Snapshot(); err != nil {
+		t.Fatalf("third snapshot: %v", err)
+	}
+	runs, _ := os.ReadFile(counter)
+	if got := strings.Count(string(runs), "run"); got != 2 {
+		t.Fatalf("transcodes = %d, want 2 (same AU cached, new AU reruns)", got)
 	}
 }
