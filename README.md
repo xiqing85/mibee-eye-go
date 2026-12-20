@@ -57,7 +57,8 @@ recording with GB28181 playback · imaging controls · snapshot.
 - **Local Recording** - Continuous H.264 segments with `index.jsonl`, retention days and storage cap; feeds GB28181 playback
 - **Web Admin UI** - Embedded SPEC v1 admin panel: cookie-session + CSRF auth, live preview (MSE/HLS), config API, SSE events
 - **AI Detection** - NanoDet-Plus ONNX object detection on keyframes (`-tags ai`), see [AI detection](#ai-detection-optional) below
-- **Camera Controls** - Brightness, contrast, saturation, sharpness, white balance, exposure mode; horizontal/vertical flips baked into the stream via a unified restart flow
+- **Thermal imaging (MLX90640)** - optional radiometric far-infrared side sensor (32×24) as a second spectrum: GB28181 thermal catalog channel plus a capability-gated web UI card (SPEC §3.7) — visible only when the sensor is configured
+- **Camera Controls** - Brightness, contrast, saturation, sharpness, white balance (`camera.awb_mode` / `camera.awb_gains`), exposure mode; horizontal/vertical flips baked into the stream via a unified restart flow
 - **HLS Live Streaming** - Pure Go MPEG-TS segmenter for browser playback (no ffmpeg)
 - **i18n Support** - English/Chinese web UI
 - **Snapshot Support** - JPEG snapshots via HTTP endpoint
