@@ -102,7 +102,7 @@ func (d *FrameDecoder) Start(ctx context.Context) {
 
 // runOnce spawns one ffmpeg process and pumps data until it exits.
 func (d *FrameDecoder) runOnce(ctx context.Context) error {
-	sub := d.hub.Subscribe(ctx)
+	sub := d.hub.SubscribeNamed(ctx, "ai-decoder")
 
 	cmd := exec.CommandContext(ctx, d.binPath, decoderArgs()...)
 	stdin, err := cmd.StdinPipe()

@@ -109,7 +109,7 @@ func (w *Writer) Run(ctx context.Context) error {
 		return fmt.Errorf("loading recording index: %w", err)
 	}
 
-	sub := w.hub.Subscribe(ctx)
+	sub := w.hub.SubscribeNamed(ctx, "recording")
 	defer w.hub.Unsubscribe(sub.ID)
 
 	// Drain goroutine: move AUs from the hub channel into the ring buffer,

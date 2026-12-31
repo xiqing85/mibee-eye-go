@@ -35,6 +35,14 @@ type SnapshotBuffer struct {
 	rotation int
 	hflip    bool
 	vflip    bool
+
+	// Tier-2 transcode sharing. Concurrent snapshot requests used to spawn
+	// one cold ffmpeg each; on a loaded Pi 3B every one of them hit its 10s
+	// deadline and was SIGKILLed (field log 2026-12-11). One transcode runs
+	// at a time and its result is reused for the identical AU.
+	transcodeMu sync.Mutex
+	cachedJPEG  []byte
+	cacheSource []byte // AU bytes cachedJPEG was produced from
 }
 
 // NewSnapshotBuffer creates a new SnapshotBuffer. The binaries come from
@@ -124,22 +132,24 @@ func (sb *SnapshotBuffer) Snapshot() ([]byte, string, error) {
 		return data, "image/jpeg", nil
 	}
 
+	// Copy the cached AU under the lock, then transcode without it: holding
+	// the read lock across ffmpeg stalled Update for the whole transcode.
 	sb.mu.RLock()
-	defer sb.mu.RUnlock()
+	hasFrame := sb.hasFrame
+	sps := append([]byte(nil), sb.latestSPS...)
+	pps := append([]byte(nil), sb.latestPPS...)
+	idr := append([]byte(nil), sb.latestIDR...)
+	sb.mu.RUnlock()
 
-	if !sb.hasFrame {
+	if !hasFrame {
 		return nil, "", fmt.Errorf("no frame available")
 	}
 
 	// Build complete H.264 access unit: SPS + PPS + IDR
 	var buf bytes.Buffer
-	if sb.latestSPS != nil {
-		buf.Write(sb.latestSPS)
-	}
-	if sb.latestPPS != nil {
-		buf.Write(sb.latestPPS)
-	}
-	buf.Write(sb.latestIDR)
+	buf.Write(sps)
+	buf.Write(pps)
+	buf.Write(idr)
 
 	// Tier 2: single-frame transcode of the cached access unit
 	// (camera.ffmpeg_bin).
@@ -175,7 +185,7 @@ func (sb *SnapshotBuffer) SubscribeToHub(ctx context.Context, hub *h264.AUHub) {
 	if !sb.enabled {
 		return
 	}
-	sub := hub.Subscribe(ctx)
+	sub := hub.SubscribeNamed(ctx, "onvif-snapshot")
 	slog.Debug("snapshot: subscribed to AUHub")
 	for {
 		select {
@@ -255,6 +265,14 @@ func (sb *SnapshotBuffer) h264ToJPEG(annexB []byte) ([]byte, error) {
 	// spawn+decode of one frame; 3s dropped tier 2 under load spikes.
 	// Snapshots are rare, user/NVR-triggered operations — the client is
 	// waiting either way, so budget generously.
+	// Single-flight: waiters for the same AU reuse the result the holder
+	// just produced instead of spawning their own ffmpeg.
+	sb.transcodeMu.Lock()
+	defer sb.transcodeMu.Unlock()
+	if sb.cachedJPEG != nil && bytes.Equal(sb.cacheSource, annexB) {
+		return sb.cachedJPEG, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -275,6 +293,8 @@ func (sb *SnapshotBuffer) h264ToJPEG(annexB []byte) ([]byte, error) {
 	if data[0] != 0xFF || data[1] != 0xD8 {
 		return nil, fmt.Errorf("ffmpeg h264->jpeg: output is not JPEG (got 0x%02x 0x%02x)", data[0], data[1])
 	}
+	sb.cachedJPEG = data
+	sb.cacheSource = append([]byte(nil), annexB...)
 	return data, nil
 }
 

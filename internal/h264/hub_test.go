@@ -1,7 +1,10 @@
 package h264
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -271,5 +274,122 @@ func TestSubscriberDroppedCounter(t *testing.T) {
 	}
 	if got := sub.Dropped(); got != 3 {
 		t.Fatalf("Dropped() changed after draining: %d", got)
+	}
+}
+
+func TestSubscribeNamed(t *testing.T) {
+	hub := NewAUHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	named := hub.SubscribeNamed(ctx, "mse:main")
+	unnamed := hub.Subscribe(ctx)
+	if named.Name != "mse:main" {
+		t.Fatalf("Name = %q, want mse:main", named.Name)
+	}
+	if want := "mse:main#"; len(named.ID) <= len(want) || named.ID[:len(want)] != want {
+		t.Fatalf("ID = %q, want prefix %q", named.ID, want)
+	}
+	if unnamed.Name != "unnamed" {
+		t.Fatalf("default Name = %q, want unnamed", unnamed.Name)
+	}
+	if named.ID == unnamed.ID {
+		t.Fatal("subscriber IDs must be unique")
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe to share with the drop-logger goroutine.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestDropLoggerIdentifiesSlowSubscriber: one subscriber never consumes,
+// the other is drained after every write. The 30s log must name only the
+// slow one, with its drop delta and buffer occupancy.
+func TestDropLoggerIdentifiesSlowSubscriber(t *testing.T) {
+	hub := NewAUHubWithSize(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	slow := hub.SubscribeNamed(ctx, "slow")
+	healthy := hub.SubscribeNamed(ctx, "healthy")
+	defer hub.Unsubscribe(slow.ID)
+	defer hub.Unsubscribe(healthy.ID)
+
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer slog.SetDefault(old)
+
+	hub.startDropLogger(ctx, 5*time.Millisecond)
+
+	for range 10 {
+		hub.Write(makeTestAU(true))
+		<-healthy.Channel // keep the healthy subscriber drained
+	}
+	time.Sleep(20 * time.Millisecond) // let at least one tick observe the drops
+
+	out := logs.String()
+	if !strings.Contains(out, "subscriber=slow") {
+		t.Fatalf("slow subscriber not named in log:\n%s", out)
+	}
+	if !strings.Contains(out, "dropped=9") {
+		t.Fatalf("drop delta missing in log:\n%s", out)
+	}
+	if !strings.Contains(out, "buffer=1/1") {
+		t.Fatalf("buffer occupancy missing in log:\n%s", out)
+	}
+	if strings.Contains(out, "subscriber=healthy") {
+		t.Fatalf("healthy subscriber falsely reported:\n%s", out)
+	}
+	if got := healthy.Dropped(); got != 0 {
+		t.Fatalf("healthy subscriber dropped %d, want 0", got)
+	}
+}
+
+func TestSubscriberStats(t *testing.T) {
+	hub := NewAUHubWithSize(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	b := hub.SubscribeNamed(ctx, "beta")
+	a := hub.SubscribeNamed(ctx, "alpha")
+	defer hub.Unsubscribe(a.ID)
+	defer hub.Unsubscribe(b.ID)
+
+	hub.Write(makeTestAU(true))
+	hub.Write(makeTestAU(false))
+	hub.Write(makeTestAU(true)) // both buffers full: 1 drop each
+
+	stats := hub.SubscriberStats()
+	if len(stats) != 2 {
+		t.Fatalf("got %d stats, want 2", len(stats))
+	}
+	if stats[0].Name != "alpha" || stats[1].Name != "beta" {
+		t.Fatalf("stats not sorted by name: %q, %q", stats[0].Name, stats[1].Name)
+	}
+	for _, s := range stats {
+		if s.Dropped != 1 {
+			t.Errorf("%s: Dropped = %d, want 1", s.Name, s.Dropped)
+		}
+		if s.Buffered != 2 || s.Capacity != 2 {
+			t.Errorf("%s: buffer = %d/%d, want 2/2", s.Name, s.Buffered, s.Capacity)
+		}
+		if s.LastDelivery.IsZero() {
+			t.Errorf("%s: LastDelivery not recorded", s.Name)
+		}
 	}
 }

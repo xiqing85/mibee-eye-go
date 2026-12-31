@@ -309,7 +309,7 @@ func (p *Push) connectAndPush(ctx context.Context) error {
 
 // pushLoop reads access units from the hub and sends them as FLV video tags.
 func (p *Push) pushLoop(ctx context.Context, br *bufio.Reader, bw *bufio.Writer, streamID uint32) {
-	sub := p.hub.Subscribe(ctx)
+	sub := p.hub.SubscribeNamed(ctx, "rtmp")
 	defer func() {
 		// Flush any remaining data
 		_ = bw.Flush()

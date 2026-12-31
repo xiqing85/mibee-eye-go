@@ -81,7 +81,7 @@ func New(cfg Config) *Server {
 
 // Start subscribes to AUHub and begins segmenting. Blocks until ctx is done.
 func (s *Server) Start(ctx context.Context) {
-	sub := s.hub.Subscribe(ctx)
+	sub := s.hub.SubscribeNamed(ctx, "hls")
 	slog.Info("hls: server started",
 		"segment_duration", s.segmentDuration,
 		"fps", s.fps)
