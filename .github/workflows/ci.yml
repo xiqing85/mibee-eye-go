@@ -58,21 +58,24 @@ jobs:
 
   identity:
     # 身份门禁（2026-09-27）：公开历史只允许已验证的 xiqing85 noreply 身份
-    # （324791119）。捏造的 noreply 数字 ID 曾把陌生账号挂上贡献者列表。
+    # （324791119）与已验证的仓库 owner mickeyzzc 账号邮箱（GitHub squash
+    # 合并时会以 owner 账号邮箱为作者）。捏造的 noreply 数字 ID 曾把陌生账号
+    # 挂上贡献者列表，仍禁止。
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Identity allowlist (verified xiqing85 noreply only)
+      - name: Identity allowlist (verified xiqing85 noreply + owner mickeyzzc)
         run: |
           ok="324791119+xiqing85@users.noreply.github.com"
+          ok_owner="mickeyzzc@gmail.com"
           viol=$(git log --no-merges --format="%ae%n%(trailers:key=Co-authored-by,valueonly)" \
             | grep -oE "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+" | sort -u \
-            | grep -vxF -e "$ok" -e "xiqing85@users.noreply.github.com"  || true)
+            | grep -vxF -e "$ok" -e "xiqing85@users.noreply.github.com" -e "$ok_owner" || true)
           violc=$(git log --no-merges --format="%ce" \
             | grep -oE "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+" | sort -u \
-            | grep -vxF -e "$ok" -e "xiqing85@users.noreply.github.com" -e "noreply@github.com" || true)
+            | grep -vxF -e "$ok" -e "xiqing85@users.noreply.github.com" -e "$ok_owner" -e "noreply@github.com" || true)
           if [ -n "$viol$violc" ]; then
             echo "::error::Non-allowlisted identity emails — author/trailer [$viol] committer [$violc]"
             exit 1
